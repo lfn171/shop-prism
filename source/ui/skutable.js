@@ -4,7 +4,8 @@
  */
 import { safeName } from '../core/util.js';
 import { downloadText } from '../core/downloader.js';
-import { downloadXlsx } from '../core/xlsx.js';
+import { downloadMultiSheetXlsx } from '../core/xlsx.js';
+import { getSkuDetails, skuSheet } from '../core/product-export.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -18,17 +19,7 @@ export function openSkuTableModal({ data, toast, onClose }) {
   if (old) old.remove();
 
   const d = data || {};
-  const ex = d.extra || {};
-  const raw = Array.isArray(ex.skuDetails) && ex.skuDetails.length
-    ? ex.skuDetails
-    : (d.skus || []).map((s, idx) => ({
-        skuId: '',
-        specs: s.name || `规格 ${idx + 1}`,
-        price: d.price || '',
-        promoPrice: '',
-        stock: '',
-        imageUrl: s.url || ''
-      }));
+  const raw = getSkuDetails(d);
 
   const prices = raw.map((x) => toNum(x.promoPrice || x.price)).filter(Number.isFinite);
   const stocks = raw.map((x) => toNum(x.stock)).filter(Number.isFinite);
@@ -122,19 +113,16 @@ export function openSkuTableModal({ data, toast, onClose }) {
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey, true);
 
-  const head = ['序号', 'SKU ID', '规格组合', '价格', '优惠价', '库存', '规格图链接'];
-  const buildRows = () => filtered.map((s, i) => [
-    i + 1, s.skuId || '', s.specs || '', s.price || '', s.promoPrice || '', s.stock || '', s.imageUrl || ''
-  ]);
   const baseFile = `${safeName(d.title || 'SKU明细', 32)}_SKU明细`;
 
   mask.addEventListener('click', async (e) => {
     if (e.target === mask || e.target.closest('[data-act="close"]')) return close();
     const act = e.target.closest('[data-act]')?.getAttribute('data-act');
     if (!act || !filtered.length) return;
+    const sheet = skuSheet(filtered);
 
     if (act === 'copy') {
-      const tsv = [head, ...buildRows()].map((r) => r.join('\t')).join('\n');
+      const tsv = [sheet.headers, ...sheet.rows].map((r) => r.join('\t')).join('\n');
       navigator.clipboard.writeText(tsv).then(
         () => toast && toast(`已复制 ${filtered.length} 条 SKU（可直接粘贴到 Excel）`, 'success'),
         () => toast && toast('复制失败', 'error')
@@ -142,7 +130,7 @@ export function openSkuTableModal({ data, toast, onClose }) {
       return;
     }
     if (act === 'csv') {
-      const csv = [head, ...buildRows()]
+      const csv = [sheet.headers, ...sheet.rows]
         .map((r) => r.map((c) => `"${String(c == null ? '' : c).replace(/"/g, '""')}"`).join(','))
         .join('\r\n');
       await downloadText(csv, `${baseFile}.csv`, 'text/csv;charset=utf-8');
@@ -150,7 +138,7 @@ export function openSkuTableModal({ data, toast, onClose }) {
       return;
     }
     if (act === 'xlsx') {
-      await downloadXlsx(head, buildRows(), `${baseFile}.xlsx`);
+      await downloadMultiSheetXlsx([sheet], `${baseFile}.xlsx`);
       if (toast) toast(`已导出 ${filtered.length} 条 SKU（XLSX）`, 'success');
     }
   });

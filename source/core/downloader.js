@@ -90,12 +90,27 @@ function blobToBase64(blob) {
   });
 }
 
+// 商品包直接在页面保存，避免 data URL 在部分 Chrome 环境中丢失文件名。
+function saveZipBlob(blob, filename) {
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  try {
+    link.href = url;
+    link.download = filename;
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+}
+
 /**
  * 下载一组文件
- * @param {Array<{url:string,name:string}>} files
+ * @param {Array<{name:string, path?:string, url?:string, blob?:Blob}>} files 本地文件传 blob，远程文件传 url
  * @param {object} opts
  *   zip:boolean            多文件是否打成 zip
  *   zipName:string         zip 文件名（不含扩展名）
+ *   useBlobDownload:boolean 在当前页面通过 download 属性保存 ZIP
+ *   inspectEntries(list)   打包前检查已读取的文件字节，避免重复读取 Blob
  *   onFile(i, patch)       单个文件状态：{state:'pending'|'downloading'|'done'|'failed', error?, size?}
  *   onStage(stage, info)   stage: 'start'|'download'|'zip'|'save'|'done'
  */
@@ -105,7 +120,7 @@ export async function downloadFiles(files, opts = {}) {
     onFile = () => {}, onStage = () => {}
   } = opts;
 
-  const list = (files || []).filter((f) => f && f.url);
+  const list = (files || []).filter((f) => f && (f.url || f.blob instanceof Blob));
   if (!list.length) return { success: false, error: '暂无数据' };
 
   list.forEach((f, i) => onFile(i, { state: 'pending' }));
@@ -116,7 +131,7 @@ export async function downloadFiles(files, opts = {}) {
     onFile(0, { state: 'downloading' });
     onStage('download', { done: 0, total: 1 });
     try {
-      const blob = await fetchBlob(list[0].url);
+      const blob = list[0].blob || await fetchBlob(list[0].url);
       const name = withExt(safeName(list[0].name), blob, list[0].url);
       const base64 = await blobToBase64(blob);
       const r = await callBackground('DownloadFile', { base64, contentType: blob.type, filename: name });
@@ -136,7 +151,7 @@ export async function downloadFiles(files, opts = {}) {
   const results = await runPool(list, async (f, idx) => {
     onFile(idx, { state: 'downloading' });
     try {
-      const blob = await fetchBlob(f.url);
+      const blob = f.blob || await fetchBlob(f.url);
       const name = withExt(safeName(f.name), blob, f.url);
       const path = f.path ? withExt(safePath(f.path), blob, f.url) : name;
       done++;
@@ -147,7 +162,7 @@ export async function downloadFiles(files, opts = {}) {
       done++;
       onFile(idx, { state: 'failed', error: e.message || String(e) });
       onStage('download', { done, total: list.length });
-      return { index: idx, ok: false, url: f.url, name: f.name, error: e.message || String(e) };
+      return { index: idx, ok: false, url: f.url, name: f.name, path: f.path, error: e.message || String(e) };
     }
   });
 
@@ -183,30 +198,37 @@ export async function downloadFiles(files, opts = {}) {
   /* 失败项写成 txt 说明，和原版一致 */
   failList.forEach((r) => {
     entries.push({
-      name: withExt(safeName(r.name || 'image'), null, '') + '(请自行下载).txt',
+      name: withExt(r.path ? safePath(r.path) : safeName(r.name || 'image'), null, r.url) + '(请自行下载).txt',
       blob: new Blob([r.url], { type: 'text/plain' })
     });
   });
 
   onStage('zip', { done: 0, total: entries.length });
-  const zipBlob = await buildZip(entries, (p) => onStage('zip', { done: Math.round((p / 100) * entries.length), total: entries.length, percent: p }));
+  const zipBlob = await buildZip(entries, (p) => onStage('zip', {
+    done: Math.round((p / 100) * entries.length), total: entries.length, percent: p
+  }), opts.inspectEntries);
 
   onStage('save', { done: entries.length, total: entries.length });
-  const base64 = await blobToBase64(zipBlob);
-  const r = await callBackground('DownloadFile', {
-    base64, contentType: 'application/zip', filename: `${safeName(zipName)}.zip`
-  });
+  const filename = `${safeName(zipName)}.zip`;
+  if (opts.useBlobDownload) {
+    saveZipBlob(zipBlob, filename);
+  } else {
+    const base64 = await blobToBase64(zipBlob);
+    const r = await callBackground('DownloadFile', {
+      base64, contentType: 'application/zip', filename
+    });
+    if (r && r.success === false) {
+      return { success: false, error: r.error || '打包保存失败', failed: failList, results };
+    }
+  }
 
   onStage('done', { ok: okList.length, fail: failList.length });
 
-  if (r && r.success === false) {
-    return { success: false, error: r.error || '打包保存失败', failed: failList, results };
-  }
   return { success: true, count: okList.length, failed: failList, results, zipSize: zipBlob.size };
 }
 
 /** 打包（本地极简 ZIP，STORE 模式，零依赖） */
-async function buildZip(entries, onZipProgress) {
+async function buildZip(entries, onZipProgress, inspectEntries) {
   const used = new Set();
   const list = [];
   for (const e of entries) {
@@ -220,6 +242,7 @@ async function buildZip(entries, onZipProgress) {
     used.add(name);
     list.push({ name, data: await blobToBytes(e.blob) });
   }
+  if (inspectEntries) inspectEntries(list);
   return createZip(list, onZipProgress);
 }
 

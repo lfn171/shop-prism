@@ -252,7 +252,7 @@ function ensureRingStyle() {
 }
 
 /**
- * @param {{title?:string, files:Array<{name:string,url:string}>, onRetry?:Function, onClose?:Function}} cfg
+ * @param {{title?:string, files:Array<{name:string}>, onRetry?:Function, onClose?:Function}} cfg
  */
 export function openTaskModal(cfg) {
   ensureRingStyle();
@@ -412,12 +412,13 @@ export function openTaskModal(cfg) {
       setPct(98, 'save');
     }
     if (name === 'done') {
-      const mode = info.fail ? (info.ok ? 'warn' : 'fail') : 'done';
+      const mode = info.fail ? (info.ok ? 'warn' : 'fail') : (info.warning ? 'warn' : 'done');
       setPct(100, mode);
       dialogEl.classList.remove('is-done', 'is-warn', 'is-fail');
       dialogEl.classList.add(`is-${mode}`);
-      stageEl.textContent = info.fail ? `完成：成功 ${info.ok} 个，失败 ${info.fail} 个` : `全部完成，共 ${info.ok} 个文件`;
-      noteEl.textContent = info.fail ? '失败项已写成「(请自行下载).txt」放进压缩包' : '';
+      stageEl.textContent = info.fail ? `完成：成功 ${info.ok} 个，失败 ${info.fail} 个`
+        : info.warning ? `已打包 ${info.ok} 个文件，请查看提示` : `全部完成，共 ${info.ok} 个文件`;
+      noteEl.textContent = [info.warning, info.fail && info.ok ? '失败项已写成「(请自行下载).txt」放进压缩包' : ''].filter(Boolean).join(' ');
       render();
     }
   }

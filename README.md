@@ -2,7 +2,7 @@
 
 **电商商品素材与评价数据工作台** · Manifest V3 浏览器扩展
 
-[![version](https://img.shields.io/badge/version-1.29.1-2563eb)](https://github.com/monagisa/shop-prism/releases)
+![version](https://img.shields.io/badge/version-1.30.1-2563eb)
 [![manifest](https://img.shields.io/badge/Manifest-V3-0f172a)](https://developer.chrome.com/docs/extensions/develop/migrate)
 [![license](https://img.shields.io/badge/license-MIT-10b981)](./LICENSE)
 
@@ -81,15 +81,12 @@
 
 ## 安装
 
-1. 取一份源码（二选一）：
-   - 点右上角 **Code → Download ZIP**，解压后得到 `shop-prism-main/`，目录内应直接看到 `manifest.json`
-   - 或 `git clone https://github.com/monagisa/shop-prism.git`，再 `cd shop-prism`
+1. 下载并解压 [ShopPrism-1.30.1.zip](https://github.com/lfn171/shop-prism/releases/download/v1.30.1/ShopPrism-1.30.1.zip)，确认目录内能直接看到 `manifest.json`。也可以运行 `git clone https://github.com/lfn171/shop-prism.git` 获取源码。
 2. 打开 `chrome://extensions`（Edge 为 `edge://extensions`）
 3. 开启右上角「开发者模式」
 4. 点击「加载已解压的扩展程序」，选择该目录
 
-> 本仓库不再为每个版本上传打包好的 zip，版本差异见 `CHANGELOG.md`，
-> 历史版本按 `git tag` 检出。
+版本差异见 [更新日志](CHANGELOG.md)，安装包见 [Releases](https://github.com/lfn171/shop-prism/releases)。
 
 要求 Chrome / Edge 104 及以上。更新扩展后需重新加载扩展并刷新商品页。
 
@@ -101,7 +98,17 @@
 
 在商品详情页右侧自动出现，支持折叠与拖动调整位置，状态与位置保存在本地。
 
-面板分三部分：商品信息、工具箱、图片分组。勾选所需图片后点击「下载所选」或「下载全部」，多文件自动打包为 ZIP。
+点击**「打包全部」**，插件会等待商品资料加载，再保存为 `商品标题.zip`。文件名会清理非法字符，过长时截短。缺少标题时使用商品 ID 或“商品资料”。无需提前打开「SKU明细」或勾选图片。
+
+- `商品标题.txt` 保留采集到的完整标题，不受压缩包文件名长度限制。
+- `SKU明细.xlsx` 与工具箱的规格表共用数据，包含序号、SKU ID、规格组合、价格、优惠价、库存和规格图链接。
+- `主图/` 和 `详情图/` 按商品页顺序编号。若有规格图和视频，另存到 `SKU图/` 和 `主图视频/`。
+
+如果某类资料未能采集，弹窗和包内的 `打包说明.txt` 会提示缺项。只有规格图时，表格按规格图整理，价格取商品页显示值。可在页面上打开规格、查看详情并重新打包。图片下载失败时，同一目录中会保留包含原链接的文本文件。
+
+拼多多按轮播区和详情区分别去重，保留商家在两处共用的图片。如果同组的多个地址实际返回完全一样的图片，下载弹窗会提示。SKU 价格取自商品规格数据，可能与个人领券后的价格不同。
+
+「一键下载主图」和「下载所选」只下载对应的素材。「导出 XLSX」仍可单独导出商品数据和素材链接。
 
 ### 评价工作台
 

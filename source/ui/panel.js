@@ -5,6 +5,7 @@
 import { toast, addPreZero, safeName, callBackground } from '../core/util.js';
 import { downloadFiles, downloadText } from '../core/downloader.js';
 import { downloadMultiSheetXlsx } from '../core/xlsx.js';
+import { buildProductDocuments, getSkuDetails, skuSheet, repeatedImageWarning } from '../core/product-export.js';
 import { stitchDetailImages } from '../core/stitch.js';
 import { savePoolItem, isInPool, saveWatchShop, isShopWatched, recordVisit } from '../core/pool.js';
 import { openTaskModal } from './modal.js';
@@ -97,7 +98,7 @@ export async function mountPanel(adapter) {
     sections: Object.assign({ info: true, tools: true, media: true }, savedState.sections || {}),
     showSettings: false,
     data: null,
-    loading: false,
+    loading: null,
     busy: false,
     checked: {},          // { pic: Set, vid: Set, sku: Set, desc: Set }
     itemId: '',
@@ -628,7 +629,7 @@ export async function mountPanel(adapter) {
             <button class="btn" data-act="download-sel" ${state.busy || !selCount ? 'disabled' : ''}>下载所选(${selCount})</button>
           </div>
           <div class="btn-row">
-            <button class="btn" data-act="download-all" ${state.busy ? 'disabled' : ''}>打包全部</button>
+            <button class="btn" data-act="download-all" title="商品标题、SKU 明细、主图、详情图、SKU 图和主图视频" ${state.busy ? 'disabled' : ''}>${state.busy === 'bundle' ? '打包中…' : '打包全部'}</button>
             <button class="btn" data-act="export" ${state.busy ? 'disabled' : ''}>导出 XLSX</button>
           </div>
         </div>
@@ -692,9 +693,13 @@ export async function mountPanel(adapter) {
   }
 
   /* ---------- 采集 ---------- */
-  async function refresh(silent = false) {
-    if (state.loading) return;
-    state.loading = true;
+  function refresh(silent = false) {
+    // 详情就绪事件和打包可能同时请求刷新，两者都要等到采集完成。
+    if (!state.loading) state.loading = collect(silent).finally(() => { state.loading = null; });
+    return state.loading;
+  }
+
+  async function collect(silent) {
     if (!state.data) renderSkeleton();
     try {
       const data = await adapter.extract();
@@ -727,7 +732,6 @@ export async function mountPanel(adapter) {
     } catch (e) {
       toast('采集失败：' + ((e && e.message) || e), 'error');
     } finally {
-      state.loading = false;
       render();
     }
   }
@@ -770,25 +774,32 @@ export async function mountPanel(adapter) {
   }
 
   /* ---------- 下载主流程 ---------- */
-  /**
-   * 详情图先不打扰用户，静默再采一次（淘宝/天猫走 mtop 接口，不滚动就能拿全）；
-   * 只有接口没拿到时，才退化成「自动展开详情区」（滚一下页面，用户不用手动滑）。
-   */
-  let descTried = false;
-  async function ensureDescLoaded(silent) {
-    const d = state.data;
-    if (!d || (d.descImages || []).length || descTried) return;
-    descTried = true;
+  // 手动打包和静默补采共享进行中的任务。结束后允许再次采集懒加载的内容。
+  let descTask = null;
+  function ensureDescLoaded(silent = false, forBundle = false) {
+    if (descTask) return descTask;
+    if (!state.data) return;
+    if (state.data.descImages?.length && (!forBundle || (adapter.key !== 'pdd' && state.data.extra?.skuDetails?.length))) {
+      return state.loading;
+    }
+    descTask = loadDesc(silent, forBundle).finally(() => { descTask = null; });
+    return descTask;
+  }
+
+  async function loadDesc(silent, forBundle) {
+    if (state.loading) await state.loading;
 
     // 第一次：等适配器的详情接口（淘宝/天猫走 mtop，不滚页面）
     if (typeof adapter.waitDesc === 'function') {
-      if (!silent) toast('正在抓取详情图…', 'info');
+      if (!silent) toast(forBundle ? '正在采集商品资料…' : '正在抓取详情图…', 'info');
       try {
         await adapter.waitDesc();
       } catch (e) { /* ignore */ }
       await refresh(true);
-      if ((state.data.descImages || []).length) return;
+    } else if (forBundle) {
+      await refresh(true);
     }
+    if (state.data.descImages?.length) return;
 
     // 第二次：自动展开详情区再采
     if (typeof adapter.prepareDesc !== 'function') return;
@@ -863,44 +874,55 @@ export async function mountPanel(adapter) {
   }
 
   async function runDownloadAll() {
-    await ensureDescLoaded();
-    const d = state.data;
-    if (!d || state.busy) return;
-    const files = [
-      ...buildFiles('pic', d.images || []),
-      ...buildFiles('vid', d.videos || []),
-      ...buildFiles('sku', (d.skus || []).map((s) => s.url)),
-      ...buildFiles('desc', d.descImages || [])
-    ];
-    if (!files.length) return toast('暂无可下载的图片', 'warning');
-
-    const modal = openTaskModal({
-      title: `下载任务 · 全部文件（${files.length}）`,
-      files,
-      onRetry: (indices) => {
-        const sub = indices.map((i) => files[i]);
-        downloadFiles(sub, {
-          zip: true,
-          zipName: zipBaseName('全部文件-重试'),
-          onFile: (i, patch) => modal.updateFile(indices[i], patch),
-          onStage: (n, info) => modal.stage(n, info)
-        }).then(() => toast('重试完成', 'success'));
-      }
-    });
-
-    state.busy = true;
+    if (!state.data || state.busy) return;
+    state.busy = 'bundle';
     render();
     try {
+      // 即使已有部分详情图，也等适配器补齐异步返回的标题和 SKU。
+      await ensureDescLoaded(false, true);
+      const d = state.data;
+      const zipName = String(d.title || '').trim() || (d.itemId ? `商品_${d.itemId}` : '商品资料');
+      const media = GROUPS.flatMap(({ key, label }) =>
+        buildFiles(key, groupList(key).filter(Boolean)).map((file) => ({
+          ...file, path: `${label}/${file.name}`
+        }))
+      );
+      if (!media.length && !d.title?.trim() && !getSkuDetails(d).length) {
+        return toast('暂无可打包的商品资料，请刷新后重试', 'warning');
+      }
+      const docs = await buildProductDocuments(d);
+      const files = [...docs.files, ...media];
+      let warning = docs.warning;
+      const modal = openTaskModal({
+        title: `下载任务 · 全部文件（${files.length}）`,
+        files,
+        onRetry: (indices) => {
+          const sub = indices.map((i) => files[i]);
+          downloadFiles(sub, {
+            zip: true,
+            zipName: zipName + '-重试',
+            useBlobDownload: true,
+            onFile: (i, patch) => modal.updateFile(indices[i], patch),
+            onStage: (n, info) => modal.stage(n, info)
+          }).then((r) => toast(r.success ? '重试完成' : r.error, r.success ? 'success' : 'error'))
+            .catch((e) => toast('重试失败：' + e.message, 'error'));
+        }
+      });
       const res = await downloadFiles(files, {
         zip: true,
-        zipName: zipBaseName('全部文件'),
+        zipName,
+        useBlobDownload: true,
+        inspectEntries: (entries) => { warning += repeatedImageWarning(entries); },
         onFile: (i, patch) => modal.updateFile(i, patch),
-        onStage: (n, info) => modal.stage(n, info)
+        onStage: (n, info) => modal.stage(n, { ...info, warning })
       });
       if (res.success) {
         if (res.failed && res.failed.length) toast(`完成 ${res.count} 个，失败 ${res.failed.length} 个`, 'warning');
-        else toast(`已打包 ${res.count} 个文件`, 'success');
-        if (settings.closeAfterDownload && !(res.failed && res.failed.length)) setTimeout(() => modal.close(), 900);
+        else if (warning) toast(warning, 'warning', 4500);
+        else {
+          toast(`已打包 ${res.count} 个文件`, 'success');
+          if (settings.closeAfterDownload) setTimeout(() => modal.close(), 900);
+        }
       } else {
         toast(res.error || '打包失败', 'error');
       }
@@ -918,6 +940,7 @@ export async function mountPanel(adapter) {
     if (!d) return;
     const ex = d.extra || {};
     const name = zipBaseName('商品数据包');
+    const skuList = getSkuDetails(d);
     const sheets = [
       {
         name: '商品概览',
@@ -938,21 +961,12 @@ export async function mountPanel(adapter) {
           ['商品链接', d.url || ''],
           ['主图数量', (d.images || []).length],
           ['视频数量', (d.videos || []).length],
-          ['SKU数量', (ex.skuDetails || d.skus || []).length],
+          ['SKU数量', skuList.length],
           ['详情图数量', (d.descImages || []).length]
         ]
       }
     ];
-    const skuList = Array.isArray(ex.skuDetails) && ex.skuDetails.length
-      ? ex.skuDetails
-      : (d.skus || []).map((s, i) => ({ skuId: '', specs: s.name || `规格${i + 1}`, price: d.price || '', promoPrice: '', stock: '', imageUrl: s.url || '' }));
-    if (skuList.length) {
-      sheets.push({
-        name: 'SKU明细',
-        headers: ['序号', 'SKU ID', '规格组合', '价格', '优惠价', '库存', '规格图'],
-        rows: skuList.map((s, i) => [i + 1, s.skuId || '', s.specs || '', s.price || '', s.promoPrice || '', s.stock || '', s.imageUrl || ''])
-      });
-    }
+    if (skuList.length) sheets.push(skuSheet(skuList));
     const imgRows = [];
     (d.images || []).forEach((u, i) => imgRows.push(['主图', i + 1, u]));
     (d.videos || []).forEach((u, i) => imgRows.push(['主图视频', i + 1, u]));
