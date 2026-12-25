@@ -26,7 +26,7 @@ class Fixture(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path in PNG:
             content, mime = PNG[path], 'image/png'
-        elif path in ['/late', '/partial', '/empty', '/fail', '/carousel', '/duplicate']:
+        elif path in ['/combo', '/many', '/late', '/partial', '/empty', '/fail', '/carousel', '/duplicate']:
             base = f'http://127.0.0.1:{self.server.server_port}'
             body = f'''<!doctype html><meta charset="utf-8"><title>临时标题</title>
               <div class="goods-gallery"><img width="360" src="{base}/16.png?thumb=1"></div>
@@ -73,6 +73,21 @@ class Fixture(BaseHTTPRequestHandler):
                 if path == '/duplicate':
                     body = body.replace('data-src="' + base + '/32.png"', 'data-src="' + base + '/copy.png"')
                     body = body.replace('data-src="' + base + '/48.png"', 'data-src="' + base + '/other.png"')
+            if path in ['/combo', '/many']:
+                body += f'''<script>
+                  const style = {{specKey:'款式',specValue:'电子资料网盘发货【无实物】'}};
+                  const models = ['2027语文专升本全套打包【性价比高】','100套作文范文合集','古诗文答题模板'];
+                  const rows = Array.from({{length:{503 if path == '/many' else 3}}}, (_,i)=>({{
+                    skuId:String(1000+i), specs:[style,{{specKey:'型号',specValue:models[i] || '型号'+i}}],
+                    thumbUrl:'{base}/32.png', groupPrice:10+i, quantity:i
+                  }}));
+                  const goods = {{goodsID:'1234567',goodsName:'临时标题',topGallery:['{base}/16.png'],
+                    detailGallery:['{base}/48.png'],skus:rows.slice(0,1)}};
+                  window.rawData = {{store:{{initDataObj:{{goods}}}}}};
+                  document.addEventListener('click', e=>{{
+                    if (e.target.closest('[data-tool="sku-table"],[data-act="download-all"]')) goods.skus=rows;
+                  }}, true);
+                </script>'''
             if path == '/fail':
                 body += f'<h3>商品详情</h3><img width="360" src="{base}/404.png"><h3>猜你喜欢</h3><img width="360" src="{base}/128.png">'
             content, mime = body.encode(), 'text/html; charset=utf-8'
@@ -117,28 +132,48 @@ def run(ctx, downloads, base):
     page = ctx.new_page()
     page.set_default_timeout(7000)
     page.on('pageerror', lambda e: print('Page error:', e))
+    for case, count in [('combo', 3), ('many', 503)]:
+        url = f'{base}/{case}?dts_test=pdd&goods_id=1234567'
+        page.goto(url)
+        page.locator('#dts_item [data-tool="sku-table"]').click()
+        cells = page.locator('#sp-sku-box .sp-tbl-spec')
+        cells.first.wait_for()
+        assert cells.count() == count, cells.count()
+        assert '款式:电子资料网盘发货【无实物】' in cells.last.inner_text()
+        assert '型号:古诗文答题模板' in cells.nth(2).inner_text()
+        files = check(page, downloads, url)
+        sheet = list(load_workbook(BytesIO(files['SKU明细.xlsx'])).active.values)
+        assert len(sheet) == count + 1 and sheet[0][-2:] == ('款式', '型号')
+        assert sheet[3][-2:] == ('电子资料网盘发货【无实物】', '古诗文答题模板')
+        assert sheet[-1][1] == str(999 + count) or sheet[-1][1] == 999 + count
+        assert len([k for k in files if k.startswith('SKU图/')]) == 1
     for case in ['carousel', 'duplicate']:
         files = check(page, downloads, f'{base}/{case}?dts_test=pdd')
         assert files['商品标题.txt'].decode('utf-8-sig') == TITLE
-        assert [v for k, v in files.items() if k.startswith('主图/')] == [
-            PNG[f'/{i}.png'] for i in ([16, 32, 48] if case == 'carousel' else [16, 16, 16])]
-        assert [v for k, v in files.items() if k.startswith('详情图/')] == [
-            PNG[f'/{i}.png'] for i in ([16, 128] if case == 'carousel' else [16])]
-        assert ('图片内容相同' in page.locator('.dts-dialog-note').inner_text()) == (case == 'duplicate')
+        assert [v for k, v in files.items() if k.startswith('主图/') and k.endswith('.png')] == [
+            PNG[f'/{i}.png'] for i in ([16, 32, 48] if case == 'carousel' else [16])]
+        assert [v for k, v in files.items() if k.startswith('详情图/') and k.endswith('.png')] == [
+            PNG[f'/{i}.png'] for i in ([128] if case == 'carousel' else [])]
+        assert '已合并' in page.locator('.dts-dialog-note').inner_text()
+        assert '详情图/详情图_01.png → 主图/主图_01.png' in files['详情图/去重说明.txt'].decode('utf-8-sig')
+        if case == 'duplicate':
+            assert files['主图/去重说明.txt'].decode('utf-8-sig').count('→') == 2
+    files = check(page, downloads, base + '/duplicate?dts_test=pdd', 'download-main')
+    assert list(files) == ['主图_01.png', '去重说明.txt']
     for case in ['late', 'partial']:
         url = f'{base}/{case}?dts_test=pdd&goods_id=1234567'
         files = check(page, downloads, url)
         assert files['商品标题.txt'].decode('utf-8-sig') == TITLE
         assert files['主图/主图_01.png'] == PNG['/16.png']
         assert files['详情图/详情图_01.png'] == PNG['/48.png']
-        assert files['详情图/详情图_02.png'] == PNG['/16.png']
+        assert '详情图/详情图_02.png → 主图/主图_01.png' in files['详情图/去重说明.txt'].decode('utf-8-sig')
         assert [v for k, v in files.items() if k.startswith('SKU图/')] == [PNG['/32.png']]
         assert len(files) == 6
         wb = load_workbook(BytesIO(files['SKU明细.xlsx']))
         header, first, second = list(wb['SKU明细'].values)
         assert header[1:6] == ('SKU ID', '规格组合', '价格', '优惠价', '库存')
         assert first[1:4] == ('98765432101234567', '款式:蓝色 & 白色', 9.9)
-        assert first[5:] == (0, base + '/32.png')
+        assert first[5:] == (0, base + '/32.png', '蓝色 & 白色')
         assert second[1:4] == ('002', '款式:黑色', 12.9) and second[5] == 17
     files = check(page, downloads, base + '/empty?dts_test=pdd')
     assert '详情图' in files['打包说明.txt'].decode('utf-8-sig')

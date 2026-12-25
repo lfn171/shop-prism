@@ -48,6 +48,7 @@ export function openSkuTableModal({ data, toast, onClose }) {
         <input class="sp-input sp-modal-search" id="sp-sku-q" placeholder="搜索规格或 SKU ID…" />
       </div>
       <div class="sp-modal-bd">
+        ${raw.length && !d.extra?.skuDetails?.length ? '<div class="sp-modal-note">仅获取到规格图，无法确认完整组合。请展开商品规格后重试。</div>' : ''}
         <div id="sp-sku-box"></div>
       </div>
       <footer class="sp-modal-ft">
@@ -88,7 +89,8 @@ export function openSkuTableModal({ data, toast, onClose }) {
             <tr>
               <td class="muted">${i + 1}</td>
               <td>${s.imageUrl ? `<a href="${esc(s.imageUrl)}" target="_blank" rel="noreferrer"><img class="sp-tbl-img" src="${esc(s.imageUrl)}" referrerpolicy="no-referrer" alt="" /></a>` : '<span class="sp-tbl-noimg">—</span>'}</td>
-              <td class="sp-tbl-spec">${esc(s.specs || '—')}</td>
+              <td class="sp-tbl-spec">${s.dimensions?.length && s.dimensions.map(pair => pair.join(':')).join(' / ') === s.specs
+                ? s.dimensions.map(pair => esc(pair.join(':'))).join('<br>') : esc(s.specs || '—')}</td>
               <td class="mono muted">${esc(s.skuId || '—')}</td>
               <td class="num" style="text-align:right">${s.promoPrice ? `¥${esc(s.promoPrice)}` : (s.price ? `¥${esc(s.price)}` : '—')}</td>
               <td class="num muted" style="text-align:right">${s.stock !== '' && s.stock != null ? esc(s.stock) : '—'}</td>

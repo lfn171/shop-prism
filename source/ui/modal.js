@@ -418,7 +418,7 @@ export function openTaskModal(cfg) {
       dialogEl.classList.add(`is-${mode}`);
       stageEl.textContent = info.fail ? `完成：成功 ${info.ok} 个，失败 ${info.fail} 个`
         : info.warning ? `已打包 ${info.ok} 个文件，请查看提示` : `全部完成，共 ${info.ok} 个文件`;
-      noteEl.textContent = [info.warning, info.fail && info.ok ? '失败项已写成「(请自行下载).txt」放进压缩包' : ''].filter(Boolean).join(' ');
+      noteEl.textContent = [info.notice, info.warning, info.fail && info.ok ? '失败项已写成「(请自行下载).txt」放进压缩包' : ''].filter(Boolean).join(' ');
       render();
     }
   }

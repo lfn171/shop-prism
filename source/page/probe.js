@@ -85,7 +85,18 @@
         if (!path) return reply(m.id, false, null, 'no-path');
         const raw = pick(path);
         if (raw === undefined || raw === null) return reply(m.id, false, null, 'not-found');
-        const clean = sanitize(raw, 0, new WeakSet());
+        // 同一款式对象可被多个 SKU 引用。每行独立防循环，避免后续行丢失款式。
+        const offset = m.payload?.skuOffset;
+        let clean;
+        if (path === 'rawData.store.initDataObj.goods' && Number.isSafeInteger(offset) && offset >= 0) {
+          const list = [raw.skus, raw.skuList, raw.sku_list].filter(Array.isArray)
+            .sort((a, b) => b.length - a.length)[0] || [];
+          const limit = Math.max(1, Math.min(80, Number(m.payload.limit) || 80));
+          const rows = list.slice(offset, offset + limit).map(row => sanitize(row, 0, new WeakSet()));
+          clean = { id: String(raw.goodsID || raw.goodsId || raw.goods_id || ''), total: list.length, rows };
+        } else {
+          clean = sanitize(raw, 0, new WeakSet());
+        }
         if (clean === undefined) return reply(m.id, false, null, 'unserializable');
         const text = JSON.stringify(clean);
         if (!text) return reply(m.id, false, null, 'empty');

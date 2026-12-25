@@ -152,17 +152,20 @@ function galleryUrls(arr) {
 function pddSkuDetails(skus, divisor) {
   if (!Array.isArray(skus)) return [];
   return skus.filter(Boolean).map((s) => {
-    const specs = Array.isArray(s.specs) ? s.specs.map((sp) => {
+    const dimensions = [];
+    const parts = s.specs ?? s.specList ?? s.spec_list;
+    const specs = Array.isArray(parts) ? parts.map((sp) => {
       if (typeof sp === 'string') return sp;
       const key = sp?.spec_key || sp?.specKey;
       const value = sp?.spec_value ?? sp?.specValue;
+      if (key && value != null) dimensions.push([String(key), String(value)]);
       return key && value != null ? `${key}:${value}` : value;
     }).filter(Boolean).join(' / ') : '';
     // H5 的 goods 已按元展示，批发接口按分。按来源换算，不能用金额大小猜单位。
     const amount = s.groupPrice ?? s.group_price ?? s.normalPrice ?? s.normal_price;
     const skuId = String(s.skuID || s.skuId || s.sku_id || '');
     return {
-      skuId,
+      skuId, dimensions,
       specs: specs || s.specName || s.spec_name || (typeof s.specs === 'string' && s.specs) || skuId,
       price: amount != null && amount !== '' && Number.isFinite(+amount) ? (+amount / divisor).toFixed(2) : '',
       promoPrice: '',
@@ -172,6 +175,22 @@ function pddSkuDetails(skus, divisor) {
   }).filter((s) => s.skuId || s.specs);
 }
 
+async function readSkuPages(path, goodsId, fallback) {
+  const rows = [];
+  let limit = 80;
+  while (true) {
+    const page = await callPage('probe', { path, skuOffset: rows.length, limit }, 1500);
+    if (page?.error?.startsWith('too-large:') && limit > 1) {
+      limit = Math.floor(limit / 2);
+      continue;
+    }
+    const data = page?.data;
+    if (!page?.ok || !data?.rows?.length || (data.id && data.id !== goodsId)) return fallback;
+    rows.push(...data.rows);
+    if (rows.length >= data.total) return rows;
+  }
+}
+
 /* 只读取当前商品，避免无关页面数据占满 probe 的消息体积上限。 */
 async function h5Embedded(goodsId) {
   const path = 'rawData.store.initDataObj.goods';
@@ -179,7 +198,7 @@ async function h5Embedded(goodsId) {
   let g = r?.ok && r.data;
   if (!g && r?.error?.startsWith('too-large:')) {
     // 大商品对象可能超过页面桥的限制，按所需字段分别读取。
-    const keys = ['goodsID', 'goodsName', 'skus', 'topGallery', 'detailGallery', 'videoGallery', 'minOnSaleGroupPrice', 'minGroupPrice'];
+    const keys = ['goodsID', 'goodsId', 'goods_id', 'goodsName', 'goods_name', 'topGallery', 'detailGallery', 'videoGallery', 'minOnSaleGroupPrice', 'minGroupPrice'];
     g = Object.fromEntries(await Promise.all(keys.map(async (key) => {
       const part = await callPage('probe', { path: path + '.' + key }, 1500);
       return [key, part?.ok ? part.data : undefined];
@@ -188,7 +207,8 @@ async function h5Embedded(goodsId) {
   if (!g) return null;
   const itemId = String(g.goodsID || g.goodsId || g.goods_id || '');
   if ((itemId && itemId !== goodsId) || !(g.goodsName || g.goods_name || itemId)) return null;
-  const skuDetails = pddSkuDetails(g.skus || g.skuList, 1);
+  const fallback = g.skus?.length ? g.skus : g.skuList || g.sku_list;
+  const skuDetails = pddSkuDetails(await readSkuPages(path, goodsId, fallback), 1);
   const images = uniq(galleryUrls(g.topGallery || g.top_gallery).map(pddPic));
   if (!images.length) {
     const cover = pddPic(g.hdThumbUrl || g.thumbUrl || g.thumb_url);
@@ -214,6 +234,16 @@ async function h5Embedded(goodsId) {
    所以做成「先返回 DOM + 后台轮询，拿到后 dispatch 刷新」。 */
 const h5Cache = { id: '', data: null, task: null };
 
+function saveH5(d) {
+  const prev = h5Cache.data;
+  // 同一商品切换选项时可能只剩当前 SKU，避免覆盖已读取的完整列表。
+  if (prev && prev.skuCount > d.skuCount) {
+    d.skuDetails = prev.skuDetails;
+    d.skuCount = prev.skuCount;
+  }
+  h5Cache.data = d;
+}
+
 function kickH5(goodsId) {
   if (h5Cache.id !== goodsId) Object.assign(h5Cache, { id: goodsId, data: null, task: null });
   if (h5Cache.task) return h5Cache.task;
@@ -227,7 +257,7 @@ function kickH5(goodsId) {
           const prev = h5Cache.data;
           if (!prev || d.title !== prev.title || d.skuCount !== prev.skuCount ||
               d.descImages.length !== prev.descImages.length || d.images.length !== prev.images.length) {
-            h5Cache.data = d;
+            saveH5(d);
             window.dispatchEvent(new CustomEvent('dts-desc-ready'));
           }
           if (d.title && d.skuCount && d.images.length && d.descImages.length) return d;
@@ -375,6 +405,16 @@ base.extract = async function () {
   return applyGalleries(r, cache);
 };
 
+base.refreshSkus = async () => {
+  const id = base.idFromUrl();
+  if (!id) return;
+  if (/^pifa\./.test(location.hostname)) return kickApi(id);
+  if (h5Cache.id !== id) kickH5(id);
+  const latest = await h5Embedded(id);
+  if (latest && h5Cache.id === id) saveH5(latest);
+  if (!h5Cache.data?.skuCount) await kickH5(id);
+};
+
 /** 面板点「下载详情图」时会先等这个；平时靠 dts-desc-ready 事件自动刷新 */
 base.waitDesc = async () => {
   const id = base.idFromUrl();
@@ -384,7 +424,7 @@ base.waitDesc = async () => {
     await kickH5(id);
     // 规格和画廊可能在首次渲染后更新，打包前重新读取当前商品。
     const latest = await h5Embedded(id);
-    if (latest && h5Cache.id === id) h5Cache.data = latest;
+    if (latest && h5Cache.id === id) saveH5(latest);
   }
 };
 

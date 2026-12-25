@@ -204,7 +204,7 @@ export async function downloadFiles(files, opts = {}) {
   });
 
   onStage('zip', { done: 0, total: entries.length });
-  const zipBlob = await buildZip(entries, (p) => onStage('zip', {
+  const { zipBlob, fileCount, notice } = await buildZip(entries, (p) => onStage('zip', {
     done: Math.round((p / 100) * entries.length), total: entries.length, percent: p
   }), opts.inspectEntries);
 
@@ -222,9 +222,10 @@ export async function downloadFiles(files, opts = {}) {
     }
   }
 
-  onStage('done', { ok: okList.length, fail: failList.length });
+  const count = fileCount - failList.length;
+  onStage('done', { ok: count, fail: failList.length, notice });
 
-  return { success: true, count: okList.length, failed: failList, results, zipSize: zipBlob.size };
+  return { success: true, count, notice, failed: failList, results, zipSize: zipBlob.size };
 }
 
 /** 打包（本地极简 ZIP，STORE 模式，零依赖） */
@@ -242,8 +243,8 @@ async function buildZip(entries, onZipProgress, inspectEntries) {
     used.add(name);
     list.push({ name, data: await blobToBytes(e.blob) });
   }
-  if (inspectEntries) inspectEntries(list);
-  return createZip(list, onZipProgress);
+  const notice = inspectEntries?.(list);
+  return { zipBlob: await createZip(list, onZipProgress), fileCount: list.length, notice };
 }
 
 /** 下载文本（txt/csv/json） */

@@ -5,7 +5,7 @@
 import { toast, addPreZero, safeName, callBackground } from '../core/util.js';
 import { downloadFiles, downloadText } from '../core/downloader.js';
 import { downloadMultiSheetXlsx } from '../core/xlsx.js';
-import { buildProductDocuments, getSkuDetails, skuSheet, repeatedImageWarning } from '../core/product-export.js';
+import { buildProductDocuments, getSkuDetails, skuSheet, deduplicatePictures, repeatedImageWarning } from '../core/product-export.js';
 import { stitchDetailImages } from '../core/stitch.js';
 import { savePoolItem, isInPool, saveWatchShop, isShopWatched, recordVisit } from '../core/pool.js';
 import { openTaskModal } from './modal.js';
@@ -267,7 +267,8 @@ export async function mountPanel(adapter) {
 
       case 'sku-table': {
         const { openSkuTableModal } = await import('./skutable.js');
-        openSkuTableModal({ data: d, toast });
+        await refreshSkus();
+        openSkuTableModal({ data: state.data, toast });
         return;
       }
 
@@ -838,13 +839,15 @@ export async function mountPanel(adapter) {
       const zipName = zipBaseName(label === '主图' ? '商品主图' : label);
       const res = await downloadFiles(files, {
         zip: settings.packZip || files.length === 1,
+        inspectEntries: adapter.key === 'pdd' && ['pic', 'desc'].includes(kind)
+          ? entries => deduplicatePictures(entries, groupLabel(kind)) : undefined,
         zipName,
         onFile: (i, patch) => modal.updateFile(i, patch),
         onStage: (name, info) => modal.stage(name, info)
       });
       if (res.success) {
         if (res.failed && res.failed.length) toast(`完成 ${res.count} 个，失败 ${res.failed.length} 个`, 'warning');
-        else toast(`已下载 ${res.count} 个文件`, 'success');
+        else toast(res.notice || `已下载 ${res.count} 个文件`, 'success');
         if (settings.closeAfterDownload && !(res.failed && res.failed.length)) setTimeout(() => modal.close(), 900);
       } else {
         toast(res.error || '下载失败', 'error');
@@ -912,7 +915,10 @@ export async function mountPanel(adapter) {
         zip: true,
         zipName,
         useBlobDownload: true,
-        inspectEntries: (entries) => { warning += repeatedImageWarning(entries); },
+        inspectEntries: (entries) => {
+          if (adapter.key === 'pdd') return deduplicatePictures(entries);
+          warning += repeatedImageWarning(entries);
+        },
         onFile: (i, patch) => modal.updateFile(i, patch),
         onStage: (n, info) => modal.stage(n, { ...info, warning })
       });
@@ -920,7 +926,7 @@ export async function mountPanel(adapter) {
         if (res.failed && res.failed.length) toast(`完成 ${res.count} 个，失败 ${res.failed.length} 个`, 'warning');
         else if (warning) toast(warning, 'warning', 4500);
         else {
-          toast(`已打包 ${res.count} 个文件`, 'success');
+          toast(res.notice || `已打包 ${res.count} 个文件`, 'success');
           if (settings.closeAfterDownload) setTimeout(() => modal.close(), 900);
         }
       } else {
@@ -935,7 +941,16 @@ export async function mountPanel(adapter) {
   }
 
   /* ---------- 导出（多工作表 XLSX：商品概览 + SKU明细 + 图片链接） ---------- */
+  async function refreshSkus() {
+    if (!adapter.refreshSkus) return;
+    if (state.loading) await state.loading;
+    await adapter.refreshSkus();
+    if (state.loading) await state.loading;
+    await refresh(true);
+  }
+
   async function runExport() {
+    await refreshSkus();
     const d = state.data;
     if (!d) return;
     const ex = d.extra || {};

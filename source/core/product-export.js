@@ -12,17 +12,55 @@ export function getSkuDetails(data) {
 }
 
 export function skuSheet(skus) {
+  const keys = [...new Set(skus.flatMap(s => (s.dimensions || []).map(([key]) => key)))];
   return {
     name: 'SKU明细',
-    headers: ['序号', 'SKU ID', '规格组合', '价格', '优惠价', '库存', '规格图链接'],
+    headers: ['序号', 'SKU ID', '规格组合', '价格', '优惠价', '库存', '规格图链接', ...keys],
     rows: skus.map((s, i) => [
-      i + 1, s.skuId ?? '', s.specs ?? '', s.price ?? '', s.promoPrice ?? '', s.stock ?? '', s.imageUrl ?? ''
+      i + 1, s.skuId ?? '', s.specs ?? '', s.price ?? '', s.promoPrice ?? '', s.stock ?? '', s.imageUrl ?? '',
+      ...keys.map(key => s.dimensions?.find(([k]) => k === key)?.[1] ?? '')
     ])
   };
 }
 
 function textFile(name, text) {
   return { name, blob: new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' }) };
+}
+
+/** 只比较成功下载的主图和详情图。保留原编号，说明文件可还原每个位置。 */
+export function deduplicatePictures(entries, singleGroup = '') {
+  const groups = new Map([['主图', []], ['详情图', []]]);
+  for (const entry of entries) {
+    if (entry.name.endsWith('.txt')) continue;
+    groups.get(singleGroup || entry.name.split('/')[0])?.push(entry);
+  }
+  const bySize = new Map();
+  const removed = new Set();
+  const notes = [];
+  for (const [group, photos] of groups) {
+    const lines = [];
+    for (const photo of photos) {
+      const bytes = photo.data;
+      const bucket = bySize.get(bytes.length) || [];
+      const original = bucket.find(e => e.data.every((byte, i) => byte === bytes[i]));
+      if (original) {
+        removed.add(photo);
+        lines.push(`${photo.name} → ${original.name}`);
+      } else {
+        bucket.push(photo);
+        bySize.set(bytes.length, bucket);
+      }
+    }
+    if (lines.length) {
+      const name = (singleGroup ? '' : group + '/') + '去重说明.txt';
+      const text = ['以下图片内容完全相同，右侧为压缩包内保留的文件。', ...lines].join('\r\n');
+      notes.push({ name, data: new TextEncoder().encode('\ufeff' + text) });
+    }
+  }
+  if (!removed.size) return '';
+  const kept = entries.filter(e => !removed.has(e));
+  entries.splice(0, entries.length, ...kept, ...notes);
+  return `已合并 ${removed.size} 张重复图片，原位置见去重说明.txt。`;
 }
 
 /** 不同地址有时返回同一文件。保留各位置，仅在整组内容一致时提醒。 */

@@ -2,7 +2,7 @@
 
 **电商商品素材与评价数据工作台** · Manifest V3 浏览器扩展
 
-![version](https://img.shields.io/badge/version-1.30.1-2563eb)
+![version](https://img.shields.io/badge/version-1.30.3-2563eb)
 [![manifest](https://img.shields.io/badge/Manifest-V3-0f172a)](https://developer.chrome.com/docs/extensions/develop/migrate)
 [![license](https://img.shields.io/badge/license-MIT-10b981)](./LICENSE)
 
@@ -20,6 +20,7 @@
 
 - **商品信息与变化监控** — 核心 KPI 条（价格 / 销量 / 评价 / 好评率），自动隐藏空字段；再次访问同一商品时自动对比上次快照并提示价格/销量/评价变化
 - **素材下载与长图拼接** — 主图 / 主图视频 / SKU 图 / 详情图四组，悬停放大镜预览大图、逐张勾选打包 ZIP；支持 750 / 790 / 800px 详情长图 Canvas 拼接与多表 XLSX 数据包导出
+- **拼多多商品打包** — 按商品标题命名 ZIP，SKU 按款式、型号等分列。主图和详情图内容完全相同时优先保留主图，各目录的「去重说明.txt」记录原位置。单独打包详情图可保留与主图共用的素材。
 - **SKU 完整明细表** — 覆盖淘宝/天猫、京东、1688、拼多多、亚马逊的规格组合、价格、库存、SKU ID 与规格图，支持搜索、复制 TSV 及 CSV/XLSX 导出
 - **标题优化 & 全网找货** — 60 字节占用率校验、敏感/极限词检测、词根拆解与淘宝/京东/1688 实时下拉热词挖掘；一键按标题或主图跨平台找源头货源
 - **单品利润 & 保本 ROI 测算** — 自动带入售价，实时测算单笔毛利、含退货净利、净利率与保本 ROI
@@ -81,7 +82,7 @@
 
 ## 安装
 
-1. 下载并解压 [ShopPrism-1.30.1.zip](https://github.com/lfn171/shop-prism/releases/download/v1.30.1/ShopPrism-1.30.1.zip)，确认目录内能直接看到 `manifest.json`。也可以运行 `git clone https://github.com/lfn171/shop-prism.git` 获取源码。
+1. 下载并解压 [ShopPrism-1.30.3.zip](https://github.com/lfn171/shop-prism/releases/download/v1.30.3/ShopPrism-1.30.3.zip)，确认目录内能直接看到 `manifest.json`。也可以运行 `git clone https://github.com/lfn171/shop-prism.git` 获取源码。
 2. 打开 `chrome://extensions`（Edge 为 `edge://extensions`）
 3. 开启右上角「开发者模式」
 4. 点击「加载已解压的扩展程序」，选择该目录

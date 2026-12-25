@@ -73,7 +73,7 @@ function buildSheetXml(headers, rows) {
       const w = [...v].reduce((n, ch) => n + (/[\u2e80-\uffff]/.test(ch) ? 2 : 1), 0);
       if (w > max) max = w;
     }
-    widths.push(Math.min(48, max + 3));
+    widths.push(Math.min(headers?.[c] === '规格组合' ? 110 : 48, max + 3));
   }
 
   const hasHeader = Boolean(headers && headers.length);
